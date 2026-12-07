@@ -171,5 +171,102 @@
   "upload_mode": "resumable",
   "graph_host": "graph.facebook.com",
   "graph_api_version": "v25.0",
-  "quote_style": true
+  "quote_style": true,
+  "evergreen": [
+    {
+      "title": "Monday morning at work",
+      "topic": "Money & Work"
+    },
+    {
+      "title": "Meetings that could have been an email",
+      "topic": "Money & Work"
+    },
+    {
+      "title": "The boss says we're one big family",
+      "topic": "Money & Work"
+    },
+    {
+      "title": "Working from home and video calls",
+      "topic": "Money & Work"
+    },
+    {
+      "title": "Return-to-office mandates",
+      "topic": "Money & Work"
+    },
+    {
+      "title": "Dating apps",
+      "topic": "Dating & Relationships"
+    },
+    {
+      "title": "Texting back too fast or too slow",
+      "topic": "Dating & Relationships"
+    },
+    {
+      "title": "Wedding season costs",
+      "topic": "Dating & Relationships"
+    },
+    {
+      "title": "Subscriptions you can't cancel",
+      "topic": "Luxury & Shopping"
+    },
+    {
+      "title": "Tipping screens everywhere",
+      "topic": "Luxury & Shopping"
+    },
+    {
+      "title": "Influencers and sponsored posts",
+      "topic": "Luxury & Shopping"
+    },
+    {
+      "title": "Grocery prices",
+      "topic": "Luxury & Shopping"
+    },
+    {
+      "title": "Self-checkout machines",
+      "topic": "Luxury & Shopping"
+    },
+    {
+      "title": "Cookie banners and password resets",
+      "topic": "Tech & AI"
+    },
+    {
+      "title": "AI chatbots at work",
+      "topic": "Tech & AI"
+    },
+    {
+      "title": "Software updates at the worst moment",
+      "topic": "Tech & AI"
+    },
+    {
+      "title": "Customer service hold music",
+      "topic": "Weird News"
+    },
+    {
+      "title": "Flight delays and airport security",
+      "topic": "Weird News"
+    },
+    {
+      "title": "New Year's resolutions and the gym",
+      "topic": "Weird News"
+    },
+    {
+      "title": "Group chats",
+      "topic": "Dating & Relationships"
+    },
+    {
+      "title": "Rent and roommates",
+      "topic": "Money & Work"
+    }
+  ],
+  "occasions_per_topic": 3,
+  "evergreen_per_run": 5,
+  "post_days": [
+    0,
+    2,
+    4
+  ],
+  "posts_per_week": 3,
+  "posting_mode": "weekly",
+  "weekly_slot": 14,
+  "fallback_min_score": 9
 }

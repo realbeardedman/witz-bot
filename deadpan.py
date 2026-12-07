@@ -34,6 +34,8 @@ import feedparser
 import requests
 from PIL import Image, ImageDraw, ImageFont
 
+import joke_engine
+
 ROOT = Path(__file__).resolve().parent
 CFG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
 STATE_FILE = ROOT / "state" / "posted.json"
@@ -45,9 +47,21 @@ QUEUE = ROOT / "queue"
 MEDIA = ROOT / "media"
 
 LANG = CFG.get("language", "de")
+def send_target(*options):
+    """Clean the share line: no doubled "Send this to", only allowed openings."""
+    starts = ("someone", "your", "anyone")
+    for raw in options:
+        t = clean(raw or "").rstrip(".!")
+        t = re.sub(r"^send\s+(?:this|it)\s+to[\s:,]*", "", t, flags=re.I).strip()
+        t = lower_first(t)
+        if t and t.split()[0].lower().strip(",") in starts and len(t.split()) <= 10:
+            return t
+    return T_["default_send"]
+
+
 TEXTS = {
     "de": {
-        "label": "NEWS DES TAGES", "source": "Quelle", "loading": "Wer hat's gesagt?", "send": "Schick das",
+        "label": "NEWS DES TAGES", "source": "Quelle", "theme": "Alltag", "loading": "Wer hat's gesagt?", "send": "Schick das",
         "quote_note": "(Zitat absichtlich falsch zugeschrieben. Offensichtlich.)",
         "default_send": "jemandem, der heute ein Lachen braucht", "default_question": "Wie seht ihr das?",
         "weekly_label": "ZITATE DER WOCHE", "weekly_title": "Die {n} besten falschen Zitate der Woche",
@@ -60,13 +74,13 @@ TEXTS = {
         "date": "%d.%m.",
     },
     "en": {
-        "label": "TODAY'S HEADLINE", "source": "Source", "loading": "Who said it?", "send": "Send this to",
+        "label": "TODAY'S HEADLINE", "source": "Source", "theme": "Everyday life", "loading": "Who said it?", "send": "Send this to",
         "quote_note": "(Quote misattributed on purpose. Obviously.)",
         "default_send": "someone who needs a laugh today", "default_question": "Agree or disagree?",
         "weekly_label": "QUOTES OF THE WEEK", "weekly_title": "The {n} best misattributed quotes of the week",
         "weekly_sub": "From this week's headlines, counting down from #{n} to #1", "swipe": "Swipe left  →",
         "rank": "NUMBER {rank}", "end_label": "YOUR TURN", "end_title": "Which one was your favorite?",
-        "end_sub": "Drop the number in the comments.", "follow": "Follow {handle} for one misattributed quote a day",
+        "end_sub": "Drop the number in the comments.", "follow": "Follow {handle} for more misattributed quotes",
         "weekly_caption": "The {n} best misattributed quotes of the week, counting down from #{n} to #1.\n\n"
                           "Which one's your favorite? Drop the number in the comments.\n"
                           "📩 Send this to someone who earned a laugh this week.",
@@ -111,7 +125,7 @@ def clean(text):
 
 def lower_first(text):
     """'Someone who …' -> 'someone who …' (steht mitten im Satz 'Send this to …')."""
-    first = text.split(" ", 1)[0]
+    first = text.split(" ", 1)[0].rstrip(",;:")
     return text[:1].lower() + text[1:] if first in ("Someone", "Your", "Jemandem", "Deinem", "Deiner", "Deine") else text
 
 
@@ -158,14 +172,43 @@ def gemini_text(data):
     return "".join(p.get("text", "") for p in parts if not p.get("thought"))
 
 
-GEMINI_DOWN = False   # einmal komplett gescheitert -> für den Rest des Laufs direkt Cloudflare
+GEMINI_DOWN = False   # zweimal komplett gescheitert -> für den Rest des Laufs direkt Cloudflare
+GEMINI_RETRIED = False  # nach dem ersten Scheitern einmal warten und Gemini erneut versuchen
+USED_FALLBACK = False   # True, sobald in diesem Lauf Cloudflare geschrieben hat
+GEMINI_PAUSE = int(os.environ.get("GEMINI_PAUSE", "240"))
 
 
 def llm(system, user):
-    global GEMINI_DOWN
+    global GEMINI_DOWN, GEMINI_RETRIED, USED_FALLBACK
     last = ""
     key = "" if GEMINI_DOWN else os.environ.get("GEMINI_API_KEY", "").strip()
-    for model in (CFG.get("gemini_models", []) if key else []):
+    rounds = 1 if GEMINI_RETRIED else 2
+    for rnd in range(rounds if key else 0):
+        if rnd == 1:
+            GEMINI_RETRIED = True
+            print(f"Gemini überlastet, warte {GEMINI_PAUSE} s und versuche es noch einmal.")
+            time.sleep(GEMINI_PAUSE)
+        result = gemini_round(key, system, user)
+        if result is not None:
+            return result
+    if key:
+        GEMINI_DOWN = True
+        print("Gemini derzeit nicht erreichbar, dieser Lauf nutzt Cloudflare.")
+    USED_FALLBACK = True
+    for model in (CFG["text_model"], CFG.get("fallback_text_model")):
+        if not model:
+            continue
+        result, last = cf_run(model, system, user)
+        if result is not None:
+            return result
+        print(f"Textmodell nicht nutzbar ({last}), versuche Ausweichmodell.")
+    sys.exit(f"Kein Textmodell erreichbar. Letzter Fehler: {last}")
+
+
+def gemini_round(key, system, user):
+    """Ein Durchgang über alle Gemini-Modelle. Gibt das Ergebnis oder None zurück."""
+    last = ""
+    for model in CFG.get("gemini_models", []):
         for attempt in range(2):           # bei Überlastung (429/503) kurz warten und erneut versuchen
             try:
                 r = requests.post(
@@ -177,7 +220,7 @@ def llm(system, user):
                         "generationConfig": {"temperature": 1.0, "responseMimeType": "application/json",
                                              "maxOutputTokens": 8192},
                     },
-                    timeout=90,
+                    timeout=60,
                 )
                 if r.status_code == 200:
                     result = parse_json(gemini_text(r.json()))
@@ -190,33 +233,31 @@ def llm(system, user):
                 last = f"{model}: {exc}"
             time.sleep(10)
         print(f"Gemini-Modell nicht nutzbar ({' '.join(last.split())[:160]}), versuche das nächste.")
-    if key:
-        GEMINI_DOWN = True
-        print("Gemini derzeit nicht erreichbar, dieser Lauf nutzt Cloudflare.")
-    for model in (CFG["text_model"], CFG.get("fallback_text_model")):
-        if not model:
-            continue
-        url = f"https://api.cloudflare.com/client/v4/accounts/{env('CF_ACCOUNT_ID')}/ai/run/{model}"
-        try:
-            r = requests.post(
-                url,
-                headers={"Authorization": f"Bearer {env('CF_API_TOKEN')}"},
-                json={
-                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                    "max_tokens": 4000,
-                    "temperature": 0.9,
-                },
-                timeout=240,
-            )
-            if r.status_code == 200:
-                result = parse_json(extract_text(r.json()))
-                print(f"(Textmodell: {model})")
-                return result
-            last = f"{model}: HTTP {r.status_code} {r.text[:300]}"
-        except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
-            last = f"{model}: {exc}"
-        print(f"Textmodell nicht nutzbar ({last}), versuche Ausweichmodell.")
-    sys.exit(f"Kein Textmodell erreichbar. Letzter Fehler: {last}")
+    return None
+
+
+def cf_run(model, system, user):
+    """Cloudflare Workers AI. Gibt (Ergebnis, None) oder (None, Fehlertext) zurück."""
+    url = f"https://api.cloudflare.com/client/v4/accounts/{env('CF_ACCOUNT_ID')}/ai/run/{model}"
+    try:
+        r = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {env('CF_API_TOKEN')}"},
+            json={
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                "max_tokens": 4000,
+                "temperature": 0.9,
+            },
+            timeout=240,
+        )
+        if r.status_code == 200:
+            result = parse_json(extract_text(r.json()))
+            print(f"(Textmodell: {model})")
+            return result, None
+        return None, f"{model}: HTTP {r.status_code} {r.text[:300]}"
+    except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
+        return None, f"{model}: {exc}"
+
 
 
 # --------------------------------------------------------------------- Feed
@@ -458,7 +499,8 @@ def layout(c, scale=1.0):
     base.paste(head, (LEFT, 256), head)
     y = 256 + head.height + 14
     src = font(FONT_SEMI, 30)
-    d.text((LEFT + 4, y), f"{T_['source']}: {c['source']}", font=src, fill=D["muted"])
+    src_text = f"{T_['source']}: {c['source']}" if c.get("source") else T_["theme"]
+    d.text((LEFT + 4, y), src_text, font=src, fill=D["muted"])
     y_main = y + lh(src) + 56
 
     # Szene 1: Hook groß und mittig
@@ -645,7 +687,7 @@ def caption(c, topic):
             tags.append(tag)
     parts = [
         c["teaser"],
-        f"📰 {c['headline']} ({c['source']})",
+        f"📰 {c['headline']} ({c['source']})" if c.get("source") else "",
         f"{c['comment_question']}\n📩 {T_['send']} {c['send_to']}",
         T_["quote_note"],
     ]
@@ -662,86 +704,103 @@ def seen_and_recent(state):
     return seen, recent
 
 
-def build_joke(topic, fmt, seen, recent):
-    candidates = fetch_candidates(topic, seen)
-    if not candidates:
-        print(f"{topic['name']}: keine passenden Schlagzeilen.")
+def occasions(seen, history, day=None):
+    """Anlässe für die Witz-Pipeline: je Themenfeld die frischesten Schlagzeilen plus einige Alltagsthemen."""
+    day = day or dt.date.today()
+    out = []
+    for topic in CFG["topics"]:
+        for art in fetch_candidates(topic, seen)[: int(CFG.get("occasions_per_topic", 2))]:
+            out.append({"kind": "news", "title": clean(art["title"]), "source": clean(art["source"]),
+                        "link": art["link"], "topic": topic["name"]})
+    recent_themes = {p.get("headline") for p in history[-10:] if not p.get("source")}
+    themes = [t for t in CFG.get("evergreen", []) if t["title"] not in recent_themes]
+    random.Random(day.toordinal()).shuffle(themes)
+    for t in themes[: int(CFG.get("evergreen_per_run", 5))]:
+        out.append({"kind": "theme", "title": t["title"], "source": "", "link": "", "topic": t["topic"]})
+    return out
+
+
+def make_joke(history, seen):
+    """Neue Pipeline (joke_engine): viele Kandidaten, Überraschungstest, Auflösungstest, strenge Note."""
+    occ = occasions(seen, history)
+    if not occ:
+        print("Keine Anlässe gefunden.")
         return None
-    article, result = write_joke(topic, fmt, candidates, recent)
-    if not article or not valid(result["final"]):
-        if not article:
-            print(f"{topic['name']} / {fmt['name']}: keine Schlagzeile ausgewählt.")
-            return None
-        f = result["final"]
-        print(f"{topic['name']} / {fmt['name']}: verworfen, beste Note {f.get('score')} "
-              f"(alle: {f.get('scores')}) – {f.get('reason', '')}\n"
-              f"   Schlagzeile: {article['title']}\n   Bester Versuch: {f.get('setup')} / {f.get('punchline')}")
+    pick, extras = joke_engine.generate(occ, history, LANG, llm, int(CFG.get("min_score", 8)), blocked)
+    if not pick:
+        print("Kein Kandidat hat alle Prüfungen bestanden.")
         return None
-    f, d = result["final"], result["draft"]
+    if USED_FALLBACK and pick["funny"] < int(CFG.get("fallback_min_score", 9)):
+        print(f"Ausweichmodell im Einsatz und Note nur {pick['funny']}/10 – kein Post.")
+        return None
+    o = pick["occasion_data"]
+    topic = next((t for t in CFG["topics"] if t["name"] == o["topic"]), CFG["topics"][0])
     c = {
         "date": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d-%H%M"),
-        "topic": topic["name"],
-        "format": fmt["name"],
-        "headline": clean(article["title"]),
-        "source": clean(article["source"]),
-        "link": article["link"],
-        "hook": clean(f["hook"]),
-        "setup": f"“{clean(f['setup']).strip(chr(8220) + chr(8221) + chr(34))}”",
-        "punchline": f"— {clean(f['punchline']).lstrip('—–- ')}",
-        "send_to": lower_first(clean(f.get("send_to") or d.get("send_to") or T_["default_send"]).rstrip(".")),
-        "comment_question": clean(d.get("comment_question") or T_["default_question"]),
-        "teaser": clean(d.get("teaser") or f["hook"]),
-        "score": f.get("score"),
-        "scores": f.get("scores"),
-        "editor_note": f.get("reason", ""),
-        "alternatives": {"hooks": d.get("hooks", []), "quotes": d.get("quotes", [])},
+        "topic": o["topic"],
+        "format": "theme" if o["kind"] == "theme" else "headline",
+        "headline": o["title"],
+        "source": o["source"],
+        "link": o["link"],
+        "hook": clean(extras.get("hook") or pick["hook"] or T_["loading"]),
+        "setup": f"“{pick['quote'].strip(chr(8220) + chr(8221) + chr(34))}”",
+        "punchline": f"{'–' if LANG == 'de' else '—'} {pick['speaker']}",
+        "send_to": send_target(extras.get("send_to")),
+        "comment_question": clean(extras.get("comment_question") or T_["default_question"]),
+        "teaser": clean(extras.get("teaser") or extras.get("hook") or pick["hook"]),
+        "score": pick["funny"],
+        "editor_note": pick.get("judge_fact") or pick.get("fact", ""),
+        "guesses": pick.get("guesses", []),
+        "fallback": USED_FALLBACK,
     }
+    if joke_engine.leaks(pick["speaker"], c["hook"], LANG) or joke_engine.leaks(pick["speaker"], c["teaser"], LANG):
+        c["hook"] = c["teaser"] = pick["hook"] if not joke_engine.leaks(pick["speaker"], pick["hook"], LANG) \
+            else T_["loading"]
     c["caption"] = caption(c, topic)
     return c
 
 
 def show(c):
     print(f"\nSchlagzeile: {c['headline']}\nHook:   {c['hook']}\nSetup:  {c['setup']}\n"
-          f"Pointe: {c['punchline']}\nNote:   {c['score']}/10\nLänge:  {c.get('duration')} s\n\n{c['caption']}\n")
+          f"Pointe: {c['punchline']}\nNote:   {c['score']}/10\nWarum:  {c.get('editor_note', '')}\n"
+          f"Erraten wurde: {', '.join(c.get('guesses', []))}\nLänge:  {c.get('duration')} s\n\n{c['caption']}\n")
 
 
 def prepare():
     OUT.mkdir(exist_ok=True)
     for f in (PENDING_FILE, VIDEO_FILE, PREVIEW_FILE):
         f.unlink(missing_ok=True)
-    seen, recent = seen_and_recent(load_state())
-    topics, formats = CFG["topics"], CFG["formats"]
-    day = dt.date.today().toordinal()
-    fmt = formats[day % len(formats)]
-    for offset in range(len(topics)):
-        c = build_joke(topics[(day + offset) % len(topics)], fmt, seen, recent)
-        if c:
-            c["duration"] = round(render(c), 2)
-            save_json(PENDING_FILE, c)
-            show(c)
-            return
-    print("Heute kein Witz, der die Prüfung besteht. Es wird nichts gepostet.")
+    history = load_state()
+    seen, _ = seen_and_recent(history)
+    c = make_joke(history, seen)
+    if not c:
+        print("Heute kein Witz, der die Prüfung besteht. Es wird nichts gepostet.")
+        return
+    c["duration"] = round(render(c), 2)
+    save_json(PENDING_FILE, c)
+    show(c)
 
 
 def startpaket(n=6):
-    """Erzeugt bis zu n Reels mit wechselnden Themen und Formaten in queue/."""
+    """Erzeugt bis zu n Reels in queue/ (jeweils eigener Pipeline-Durchlauf)."""
     QUEUE.mkdir(exist_ok=True)
     OUT.mkdir(exist_ok=True)
     queued = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(QUEUE.glob("*.json"))]
-    seen, recent = seen_and_recent(load_state() + queued)
-    topics, formats = CFG["topics"], CFG["formats"]
+    history = load_state() + queued
+    seen, _ = seen_and_recent(history)
     made = 0
-    for i in range(len(topics) * len(formats)):
+    for _ in range(n * 2):
         if made >= n:
             break
-        c = build_joke(topics[i % len(topics)], formats[i % len(formats)], seen, recent)
+        c = make_joke(history, seen)
         if not c:
             continue
         stem = f"{c['date']}-{len(queued) + made + 1:02d}"
         c["duration"] = round(render(c, QUEUE / f"{stem}.mp4", OUT / f"{stem}.jpg"), 2)
         save_json(QUEUE / f"{stem}.json", c)
-        seen |= {c["link"], c["headline"].lower()}
-        recent.append(c["punchline"])
+        history.append(c)
+        if c.get("link"):
+            seen |= {c["link"], c["headline"].lower()}
         made += 1
         print(f"--- Startpaket {made}/{n}: {stem}")
         show(c)

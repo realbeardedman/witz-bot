@@ -2,7 +2,8 @@ name: Deadpan Desk
 
 on:
   schedule:
-    - cron: "17 12 * * *"   # täglich 12:17 UTC (7:17 Uhr US-Ostküste, 13:17 Uhr MEZ): Reel
+    - cron: "17 12 * * *"   # täglicher Versuch 12:17 UTC (7:17 Uhr US-Ostküste, 13:17 Uhr MEZ);
+                            # schedule_plan.py lässt nur 3 Reels pro Woche zu (Mo/Mi/Fr, Nachholen am Folgetag)
     - cron: "23 14 * * 0"   # sonntags 14:23 UTC (9:23 Uhr US-Ostküste, 15:23 Uhr MEZ): Wochen-Karussell
   workflow_dispatch:
     inputs:
@@ -35,6 +36,7 @@ env:
   CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
   IG_USER_ID: ${{ secrets.IG_USER_ID }}
   IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+  SCHEDULE: ${{ github.event.schedule }}
   MODUS: ${{ github.event_name == 'schedule' && (github.event.schedule == '23 14 * * 0' && 'wochenrueckblick' || 'posten') || inputs.modus }}
 
 jobs:
@@ -48,33 +50,42 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Zeitfenster prüfen
+        id: gate
+        run: python schedule_plan.py
+
       - name: Abhängigkeiten installieren
+        if: steps.gate.outputs.run == 'true'
         run: |
           pip install -r requirements.txt
           command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
           git config user.name "deadpan-bot"
           git config user.email "deadpan-bot@users.noreply.github.com"
 
+      - name: Tests
+        if: steps.gate.outputs.run == 'true'
+        run: python -m unittest discover -s tests -v
+
       - name: Verbindung prüfen
-        if: env.MODUS == 'verbindung_pruefen'
+        if: steps.gate.outputs.run == 'true' && env.MODUS == 'verbindung_pruefen'
         run: python deadpan.py check
 
       - name: Tages-Reel
-        if: env.MODUS == 'testlauf' || env.MODUS == 'posten'
+        if: steps.gate.outputs.run == 'true' && (env.MODUS == 'testlauf' || env.MODUS == 'posten')
         run: |
           python deadpan.py prepare
           if [ "$MODUS" = "posten" ]; then python deadpan.py publish; fi
 
       - name: Startpaket erzeugen
-        if: env.MODUS == 'startpaket'
+        if: steps.gate.outputs.run == 'true' && env.MODUS == 'startpaket'
         run: python deadpan.py startpaket "${{ inputs.anzahl || '6' }}"
 
       - name: Warteschlange veröffentlichen
-        if: env.MODUS == 'warteschlange_posten'
+        if: steps.gate.outputs.run == 'true' && env.MODUS == 'warteschlange_posten'
         run: python deadpan.py queue
 
       - name: Wochen-Karussell
-        if: env.MODUS == 'wochenrueckblick' || env.MODUS == 'wochenrueckblick_test'
+        if: steps.gate.outputs.run == 'true' && (env.MODUS == 'wochenrueckblick' || env.MODUS == 'wochenrueckblick_test')
         run: |
           if [ "$MODUS" = "wochenrueckblick" ]; then python deadpan.py weekly; else python deadpan.py weekly --dry; fi
 
@@ -89,7 +100,7 @@ jobs:
           retention-days: 14
 
       - name: Änderungen sichern
-        if: always() && env.MODUS != 'testlauf' && env.MODUS != 'wochenrueckblick_test' && env.MODUS != 'verbindung_pruefen'
+        if: always() && steps.gate.outputs.run == 'true' && env.MODUS != 'testlauf' && env.MODUS != 'wochenrueckblick_test' && env.MODUS != 'verbindung_pruefen'
         run: |
           git add -A
           git diff --cached --quiet || git commit -m "Deadpan Desk: ${MODUS} $(date -u +%F)"
