@@ -61,7 +61,8 @@ def send_target(*options):
 
 TEXTS = {
     "de": {
-        "label": "NEWS DES TAGES", "source": "Quelle", "theme": "Alltag", "loading": "Wer hat's gesagt?", "send": "Schick das",
+        "label": "NEWS DES TAGES", "source": "Quelle", "theme": "Alltag",
+        "stats": "{v} Aufrufe, {s} Weiterleitungen, {k} Speicherungen", "loading": "Wer hat's gesagt?", "send": "Schick das",
         "quote_note": "(Zitat absichtlich falsch zugeschrieben. Offensichtlich.)",
         "default_send": "jemandem, der heute ein Lachen braucht", "default_question": "Wie seht ihr das?",
         "weekly_label": "ZITATE DER WOCHE", "weekly_title": "Die {n} besten falschen Zitate der Woche",
@@ -74,7 +75,8 @@ TEXTS = {
         "date": "%d.%m.",
     },
     "en": {
-        "label": "TODAY'S HEADLINE", "source": "Source", "theme": "Everyday life", "loading": "Who said it?", "send": "Send this to",
+        "label": "TODAY'S HEADLINE", "source": "Source", "theme": "Everyday life",
+        "stats": "{v} views, {s} shares, {k} saves", "loading": "Who said it?", "send": "Send this to",
         "quote_note": "(Quote misattributed on purpose. Obviously.)",
         "default_send": "someone who needs a laugh today", "default_question": "Agree or disagree?",
         "weekly_label": "QUOTES OF THE WEEK", "weekly_title": "The {n} best misattributed quotes of the week",
@@ -729,6 +731,100 @@ def seen_and_recent(state):
     return seen, recent
 
 
+# ------------------------------------------------- Bewerter-Panel und Lernen aus echten Zahlen
+
+def ig_error(r):
+    try:
+        e = r.json().get("error", {})
+        return f"HTTP {r.status_code}, code {e.get('code', '?')}: {str(e.get('message', ''))[:160]}"
+    except ValueError:
+        return f"HTTP {r.status_code}"
+
+
+def cf_judge(model):
+    """Cloudflare-Modell als zusätzlicher, unabhängiger Bewerter."""
+    def run(system, user):
+        result, err = cf_run(model, system, user)
+        if result is None:
+            raise RuntimeError(err)
+        return result
+    return run
+
+
+def judge_panel():
+    return [llm] + [cf_judge(m) for m in CFG.get("judge_models", [])]
+
+
+INSIGHT_METRICS = ("views", "reach", "shares", "saved", "likes", "comments")
+_INSIGHTS_OFF = False
+
+
+def media_insights(media_id):
+    """Aufrufe, Weiterleitungen usw. eines Reels. None, wenn die Berechtigung fehlt."""
+    global _INSIGHTS_OFF
+    if _INSIGHTS_OFF or not os.environ.get("IG_ACCESS_TOKEN"):
+        return None
+    host = CFG.get("graph_host", "graph.facebook.com")
+    try:
+        r = requests.get(f"https://{host}/{CFG['graph_api_version']}/{media_id}/insights",
+                         headers={"Authorization": f"Bearer {os.environ['IG_ACCESS_TOKEN'].strip()}"},
+                         params={"metric": ",".join(INSIGHT_METRICS)}, timeout=60)
+    except requests.RequestException:
+        return None
+    if r.status_code != 200:
+        _INSIGHTS_OFF = True
+        print(f"Instagram-Zahlen nicht abrufbar ({ig_error(r)}). "
+              "Für das Lernen aus echten Zahlen braucht der Token die Berechtigung instagram_manage_insights.")
+        return None
+    out = {}
+    for item in r.json().get("data", []):
+        vals = item.get("values") or []
+        value = (item.get("total_value") or {}).get("value", vals[0].get("value") if vals else 0)
+        out[item.get("name")] = int(value or 0)
+    return out
+
+
+NEW_FORMATS = ("Schlagzeile", "Anlass", "headline", "theme")
+
+
+def performance_examples(history, minimum=6, n=3):
+    """Beste und schwächste Beiträge der neuen Pipeline (mind. 2 Tage alt) als Beispiele für den Autor."""
+    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=2)
+    posts = [p for p in history if p.get("media_id") and p.get("format") in NEW_FORMATS and p.get("posted")
+             and dt.datetime.fromisoformat(p["posted"]) < cutoff][-30:]
+    if len(posts) < minimum:
+        return {}
+    rated = []
+    for p in posts:
+        m = media_insights(p["media_id"])
+        if m is None:
+            return {}
+        score = m.get("views", 0) + 20 * m.get("shares", 0) + 10 * m.get("saved", 0) \
+            + 3 * m.get("comments", 0) + 2 * m.get("likes", 0)
+        stats = T_["stats"].format(v=m.get("views", 0), s=m.get("shares", 0), k=m.get("saved", 0))
+        rated.append((score, {"quote": clean(p.get("setup")).strip("„“”\""), "speaker": clean(p.get("punchline")).lstrip("—–- "),
+                              "stats": stats}))
+    rated.sort(key=lambda x: -x[0])
+    print("Instagram-Zahlen: " + "; ".join(f"{e['speaker']} {e['stats']}" for _, e in rated))
+    return {"good": [e for _, e in rated[:n]], "bad": [e for _, e in rated[-n:]] if len(rated) >= 2 * n else []}
+
+
+def running_gag(history):
+    """(Zusatzauftrag, bevorzugte Namensteile) für den Running Gag, z. B. ab und zu Goethe."""
+    gag = CFG.get("running_gag")
+    if not gag:
+        return "", set()
+    tokens = set(gag.get("tokens", []))
+    since = 0
+    for p in reversed([p for p in history if p.get("kind", "reel") == "reel"]):
+        if joke_engine.name_tokens(p.get("punchline"), LANG) & tokens:
+            break
+        since += 1
+    if since + 1 < int(gag.get("every", 6)):
+        return "", set()
+    return gag.get("hint", ""), tokens
+
+
 def occasions(seen, history, day=None):
     """Anlässe für die Witz-Pipeline: je Themenfeld die frischesten Schlagzeilen plus einige Alltagsthemen."""
     day = day or dt.date.today()
@@ -751,7 +847,12 @@ def make_joke(history, seen):
     if not occ:
         print("Keine Anlässe gefunden.")
         return None
-    pick, extras = joke_engine.generate(occ, history, LANG, llm, int(CFG.get("min_score", 8)), blocked)
+    hint, prefer = running_gag(history)
+    gag_tokens = set((CFG.get("running_gag") or {}).get("tokens", []))
+    pick, extras = joke_engine.generate(
+        occ, history, LANG, llm, int(CFG.get("min_score", 8)), blocked,
+        judges=judge_panel(), examples=performance_examples(history), hint=hint, prefer=prefer,
+        exempt=gag_tokens, overused=set(CFG.get("overused_speakers", [])))
     if not pick:
         print("Kein Kandidat hat alle Prüfungen bestanden.")
         return None

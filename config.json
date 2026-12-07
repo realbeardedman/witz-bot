@@ -268,5 +268,21 @@
   "posts_per_week": 3,
   "posting_mode": "weekly",
   "weekly_slot": 14,
-  "fallback_min_score": 9
+  "fallback_min_score": 9,
+  "judge_models": [
+    "@cf/openai/gpt-oss-120b",
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+  ],
+  "overused_speakers": [
+    "sisyphus",
+    "midas",
+    "cassandra",
+    "icarus",
+    "odysseus",
+    "charon",
+    "narcissus",
+    "pandora",
+    "cronus",
+    "scheherazade"
+  ]
 }

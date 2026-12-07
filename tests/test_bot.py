@@ -25,7 +25,8 @@ def fake_llm(funny=9, occasion=1):
         if "spontaneously" in system:
             return {"guesses": [{"n": 1, "names": ["A call center agent", "Kafka", "Job"]}]}
         return {"ratings": [{"n": 1, "fact": "waited 20 years", "known": True, "twist": True, "spoiler": False,
-                             "safe": True, "funny": funny}], "best": 1, "hook": "The most honest hold message",
+                             "safe": True, "funny": funny, "shareable": True, "specific": True,
+                             "target": "customer service"}], "best": 1, "hook": "The most honest hold message",
                 "send_to": "Someone who is still on hold", "comment_question": "Longest hold ever?",
                 "teaser": "Finally, an honest hold message."}
     return llm
@@ -66,3 +67,18 @@ class EnglishBotTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EnglishLearningTests(unittest.TestCase):
+    def test_panel_and_no_running_gag(self):
+        self.assertEqual(len(bot.judge_panel()), 3)
+        self.assertEqual(bot.running_gag([{"kind": "reel", "punchline": "— X"}] * 10), ("", set()))
+
+    def test_examples_use_english_stats(self):
+        now = bot.dt.datetime.now(bot.dt.timezone.utc) - bot.dt.timedelta(days=3)
+        posts = [{"media_id": str(i), "format": "headline", "posted": now.isoformat(timespec="minutes"),
+                  "setup": f"“Q{i}”", "punchline": f"— S{i}"} for i in range(6)]
+        with mock.patch.object(bot, "media_insights", lambda mid: {"views": int(mid), "shares": 1}):
+            ex = bot.performance_examples(posts)
+        self.assertEqual(ex["good"][0]["stats"], "5 views, 1 shares, 0 saves")
+        self.assertEqual(ex["good"][0]["quote"], "Q5")
