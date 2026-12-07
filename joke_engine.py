@@ -381,6 +381,8 @@ def generate(occasions, history, lang, llm, min_score=8, blocked=lambda t: False
     draft = llm(AUTHOR[lang], f"{listing}\n\n{label}: {json.dumps(recent, ensure_ascii=False)}")
     cands = draft.get("candidates", []) or []
     log(f"\n{len(cands)} Kandidaten vom Autor.")
+    if not cands:
+        log(f"Antwort des Autors ohne Kandidaten: {json.dumps(draft, ensure_ascii=False)[:400]}")
     keep, dropped = mechanical(cands, occasions, history, lang, blocked)
     keep, dropped2 = surprise_test(keep, lang, llm)
     pick, rated, extras = judge(keep, occasions, lang, llm, min_score)

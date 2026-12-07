@@ -140,15 +140,36 @@ def parse_json(text):
         raise ValueError("leere Antwort")
     if isinstance(text, dict):
         return text
+    stripped = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(text).strip())
+    try:
+        whole = json.loads(stripped)
+        if isinstance(whole, dict):
+            return whole
+        if isinstance(whole, list):               # manche Modelle liefern nur die Liste
+            return {"candidates": whole, "guesses": whole, "ratings": whole}
+    except json.JSONDecodeError:
+        pass
+    # Abgeschnittene oder umrahmte Antwort: alle vollständigen Objekte einsammeln.
     decoder = json.JSONDecoder()
-    for i, ch in enumerate(text):
-        if ch == "{":
+    found, i, text = [], 0, str(text)
+    while i < len(text):
+        if text[i] == "{":
             try:
-                obj, _ = decoder.raw_decode(text[i:])
-                return obj
+                obj, end = decoder.raw_decode(text[i:])
+                if isinstance(obj, dict):
+                    if any(isinstance(v, list) for v in obj.values()):
+                        return obj
+                    found.append(obj)
+                    i += end
+                    continue
             except json.JSONDecodeError:
-                continue
-    raise ValueError(f"Keine JSON-Antwort: {text[:300]}")
+                pass
+        i += 1
+    if len(found) == 1:
+        return found[0]
+    if found:
+        return {"candidates": found, "guesses": found, "ratings": found}
+    raise ValueError(f"Kein JSON in der Antwort: {text[:300]}")
 
 
 def extract_text(data):
@@ -220,7 +241,7 @@ def gemini_round(key, system, user):
                         "systemInstruction": {"parts": [{"text": system}]},
                         "contents": [{"role": "user", "parts": [{"text": user}]}],
                         "generationConfig": {"temperature": 1.0, "responseMimeType": "application/json",
-                                             "maxOutputTokens": 8192},
+                                             "maxOutputTokens": 32768},
                     },
                     timeout=240,
                 )
