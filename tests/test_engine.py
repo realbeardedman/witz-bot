@@ -88,6 +88,18 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(extras.get("hook"), "H")
 
 
+class GuessDepthTests(unittest.TestCase):
+    def test_only_two_most_obvious_guesses_count(self):
+        llm = lambda s, u: {"guesses": [{"n": 1, "names": ["Ein Beamter", "Kafka", "Penelope"]}]}
+        keep, dropped = je.surprise_test([cand("Kommen Sie morgen wieder.", "Penelope")], "de", llm)
+        self.assertEqual(len(keep), 1)
+
+    def test_long_quotes_rejected(self):
+        keep, _ = je.mechanical([cand("Das ist ein sehr langer Satz mit viel zu vielen Wörtern für ein knackiges Zitat am Ende.", "Kronos")],
+                                OCC, [], "de")
+        self.assertEqual(keep, [])
+
+
 class PipelineTests(unittest.TestCase):
     def test_full_run(self):
         def llm(system, user):
@@ -97,7 +109,7 @@ class PipelineTests(unittest.TestCase):
                                        cand("Das Gold liegt auf der Straße.", "König Midas", 1,
                                             fact="Was er anfasste, wurde zu Gold.")]}
             if "spontan" in system:
-                return {"guesses": [{"n": 1, "names": ["Superman", "Ein Feuerwehrmann", "Atlas"]},
+                return {"guesses": [{"n": 1, "names": ["Superman", "Atlas", "Ein Feuerwehrmann"]},
                                     {"n": 2, "names": ["Bahn-Schaffner", "Ein Vater", "Kolumbus"]}]}
             return {"ratings": [{"n": 1, "fact": "40 Jahre", "known": True, "twist": True, "spoiler": False,
                                  "safe": True, "funny": 8}], "best": 1, "hook": "Die Bahn hat es angekündigt"}

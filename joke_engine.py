@@ -49,6 +49,12 @@ SO FUNKTIONIERT DER WITZ (Inkongruenz + Auflösung):
 3. Auf den zweiten Blick passt er perfekt – wegen EINER Sache, die praktisch jeder über ihn weiß (Schulwissen, Märchen aus der Kindheit, Allgemeinbildung). Dadurch kippt das Zitat in eine zweite, bissige Bedeutung.
 4. Das Zitat passt zum Anlass, damit man den Bezug sofort sieht.
 
+SO GEHST DU VOR:
+a) Sammle zu einem Anlass Sätze, die man dort genau so hört oder liest: Floskeln, Slogans, Durchsagen, Chef-Mails, Behördenbriefe, Sprichwörter.
+b) Suche erst dann zu einem dieser Sätze eine Figur, deren bekannte Geschichte den Satz wörtlich nimmt oder ins Gegenteil kippt.
+c) Prüfe: Stünde der Satz ohne Urheber auf einem Werbeplakat, in einer Mail oder einer Durchsage, klänge er völlig normal? Wenn er stattdessen die Geschichte des Urhebers beschreibt, ist er zu offensichtlich – verwerfen.
+Kurz ist besser: am liebsten 3 bis 10 Wörter, höchstens 14.
+
 DIE WICHTIGSTEN VERBOTE:
 - Kein Wort aus der Geschichte des Urhebers im Zitat. Kein Gold bei Midas, kein Stein bei Sisyphos, keine Ohren beim Wolf, kein Besen beim Zauberlehrling. Sonst ist die Pointe schon vorher verraten.
 - Kein thematischer Treffer ohne zweite Bedeutung (Schiff → Odysseus, Reichtum → Krösus, Olympia → Coubertin ist langweilig).
@@ -66,11 +72,13 @@ SCHLECHTE BEISPIELE:
 - "Für jede verspätete Minute erhältst du Gold." – König Midas  (Gold verrät Midas, keine zweite Bedeutung)
 - "Um das Schiff zu retten, müsst ihr euer Essen über Bord werfen." – Odysseus  (nur thematisch)
 - "Schneller, höher, stärker – und bloß keinen Betriebsrat gründen." – Pierre de Coubertin, bei der Schichtübergabe  (vorhersehbar und erklärt)
+- "Wer nicht bezahlen kann, muss draußen bleiben." – Charon  (beschreibt nur Charons Job, sofort zu erraten)
+- "Glaubt mir doch wenigstens dieses eine Mal." – Kassandra  (beschreibt Kassandras Schicksal, sofort zu erraten)
 
 AUFGABE: Du bekommst nummerierte Anlässe. Schreibe 24 bis 30 Kandidaten zu mindestens 8 verschiedenen Anlässen; nimm die Anlässe mit dem größten Potenzial. Jeder Kandidat hat einen anderen Urheber.
 Je Kandidat:
 - "occasion": Nummer des Anlasses
-- "quote": das Zitat ohne Anführungszeichen, höchstens 20 Wörter
+- "quote": das Zitat ohne Anführungszeichen, höchstens 14 Wörter
 - "speaker": nur der Name, höchstens 6 Wörter, ohne Gedankenstrich und ohne Komma
 - "fact": die allgemein bekannte Tatsache über den Urheber, die die zweite Bedeutung erzeugt (ein Satz)
 - "hook": Text, der vor dem Zitat erscheint, höchstens 8 Wörter; macht neugierig, verrät weder den Urheber noch seine Geschichte
@@ -85,6 +93,12 @@ HOW THE JOKE WORKS (incongruity + resolution):
 2. The speaker does NOT fit at first glance. Nobody reading only the quote would ever guess them.
 3. At second glance the speaker fits perfectly – because of ONE thing practically everyone knows about them (school knowledge, childhood fairy tales, general knowledge). The quote flips into a second, sharper meaning.
 4. The quote fits the occasion so the link is obvious.
+
+METHOD:
+a) For an occasion, collect lines you would hear or read there word for word: stock phrases, slogans, announcements, boss emails, customer-service lines, proverbs.
+b) Only then find a character whose well-known story takes that line literally or turns it upside down.
+c) Check: on a billboard, in an email or an announcement, without a speaker, would the line sound completely normal? If instead it describes the speaker's own story, it is too obvious – drop it.
+Shorter is better: ideally 3 to 10 words, max 14.
 
 HARD RULES:
 - No word from the speaker's own story in the quote. No gold for Midas, no rock for Sisyphus, no apple for Snow White. Otherwise the punchline is given away.
@@ -103,11 +117,13 @@ BAD EXAMPLES:
 - "The course of true love never did run smooth" – a cracked antique mirror  (object as speaker)
 - "Your free trial of winter has expired." – Leif Erikson  (only a thematic match, no second meaning)
 - "Your profile failed verification." – René Descartes, doubting his own existence  (needs a tag to explain itself)
+- "It's just a small mandatory fee before you cross over." – Charon  (describes Charon's job, instantly guessable)
+- "I saw your message, I was just taking a quick power nap." – Rip Van Winkle  (describes his story, instantly guessable)
 
 TASK: You get numbered occasions. Write 24 to 30 candidates for at least 8 different occasions; pick the occasions with the most potential. Every candidate has a different speaker.
 For each candidate:
 - "occasion": number of the occasion
-- "quote": the quote without quotation marks, max 20 words
+- "quote": the quote without quotation marks, max 14 words
 - "speaker": name only, max 6 words, no dash, no comma
 - "fact": the widely known fact about the speaker that creates the second meaning (one sentence)
 - "hook": text shown before the quote, max 8 words; makes people curious, reveals neither the speaker nor their story
@@ -275,7 +291,7 @@ def mechanical(cands, occasions, history, lang, blocked=lambda t: False, recent_
             reason = "Anlass fehlt"
         elif not quote or not speaker:
             reason = "leer"
-        elif words(quote) > 22 or len(quote) > 150:
+        elif words(quote) > 16 or len(quote) > 120:
             reason = "Zitat zu lang"
         elif words(speaker) > 6 or len(speaker) > 45 or re.search(r"[,;:()]", speaker):
             reason = "Urheber mit Zusatz"
@@ -319,7 +335,7 @@ def surprise_test(cands, lang, llm):
     for i, c in enumerate(cands, 1):
         names = by_n.get(i, [])
         c["guesses"] = names
-        if guessed(c["speaker"], names, lang):
+        if guessed(c["speaker"], names[:2], lang):     # nur die zwei naheliegendsten Tipps zählen
             dropped.append((c, f"erraten ({', '.join(names)})"))
         else:
             keep.append(c)
