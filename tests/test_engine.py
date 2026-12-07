@@ -45,6 +45,11 @@ class MechanicalTests(unittest.TestCase):
         self.assertIn("kürzlich", dropped["Moses"])
         self.assertIn("verwendet", dropped["Herkules"])
 
+    def test_english_story_words_left_to_judge(self):
+        keep, _ = je.mechanical([cand("Keep the guest list small.", "King Solomon",
+                                      fact="He had hundreds of wives, so every guest list was huge.")], OCC, [], "en")
+        self.assertEqual(len(keep), 1)
+
     def test_hook_must_not_reveal(self):
         keep, _ = self.reasons([cand("Wir sind wie eine Familie.", "Kronos", hook="Kronos hätte es gewusst")])
         self.assertEqual(keep, [])

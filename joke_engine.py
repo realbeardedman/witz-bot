@@ -299,7 +299,9 @@ def mechanical(cands, occasions, history, lang, blocked=lambda t: False, recent_
             reason = "Urheber ohne erkennbaren Namen"
         elif leaks(speaker, quote, lang):
             reason = "Zitat nennt den Urheber"
-        elif spoils(speaker, item["fact"], quote, lang):
+        elif lang == "de" and spoils(speaker, item["fact"], quote, lang):
+            # nur deutsch: Substantive sind großgeschrieben und damit zuverlässig erkennbar; englisch übernimmt
+            # das der Ratetest und die Redaktion (Flag "spoiler")
             reason = "Zitat verrät die Geschichte"
         elif hook and leaks(speaker, hook, lang):
             reason = "Hook verrät den Urheber"
