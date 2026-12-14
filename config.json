@@ -286,5 +286,5 @@
     "scheherazade"
   ],
   "cron_timezone": "UTC",
-  "max_delay_hours": null
+  "max_delay_hours": 3
 }
