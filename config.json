@@ -284,5 +284,7 @@
     "pandora",
     "cronus",
     "scheherazade"
-  ]
+  ],
+  "cron_timezone": "UTC",
+  "max_delay_hours": null
 }

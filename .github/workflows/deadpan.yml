@@ -12,6 +12,7 @@ on:
         type: choice
         default: testlauf
         options:
+          - geplant                # Zeitplan-Start von außen (Cloudflare-Worker), wie ein Cron
           - testlauf               # 1 Reel erzeugen und zum Download bereitstellen, NICHT posten
           - posten                 # 1 Reel erzeugen und veröffentlichen
           - startpaket             # mehrere Reels in queue/ ablegen (zur Durchsicht, NICHT posten)
@@ -22,6 +23,9 @@ on:
       anzahl:
         description: "Anzahl Reels im Startpaket"
         default: "6"
+      zeitplan:
+        description: "Nur für modus=geplant: welcher Cron-Termin (z. B. 17 12 * * *)"
+        default: ""
 
 permissions:
   contents: write
@@ -36,8 +40,9 @@ env:
   CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
   IG_USER_ID: ${{ secrets.IG_USER_ID }}
   IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-  SCHEDULE: ${{ github.event.schedule }}
-  MODUS: ${{ github.event_name == 'schedule' && (github.event.schedule == '23 14 * * 0' && 'wochenrueckblick' || 'posten') || inputs.modus }}
+  SCHEDULE: ${{ github.event.schedule || inputs.zeitplan }}
+  EVENT: ${{ github.event_name }}
+  MODUS: ${{ (github.event_name == 'schedule' || inputs.modus == 'geplant') && ((github.event.schedule || inputs.zeitplan) == '23 14 * * 0' && 'wochenrueckblick' || 'posten') || inputs.modus }}
 
 jobs:
   run:

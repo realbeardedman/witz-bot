@@ -1,3 +1,4 @@
+import datetime as dt
 import sys
 import time
 import types
@@ -87,3 +88,15 @@ class EnglishLearningTests(unittest.TestCase):
             ex = bot.performance_examples(posts)
         self.assertEqual(ex["good"][0]["stats"], "5 views, 1 shares, 0 saves")
         self.assertEqual(ex["good"][0]["quote"], "Q5")
+
+
+class LatenessGateTest(unittest.TestCase):
+    def test_late_github_cron_is_skipped_only_when_limit_set(self):
+        import schedule_plan as sp
+        now = dt.datetime(2026, 12, 15, 5, 0, tzinfo=dt.timezone.utc)    # 06:00 Berlin, cron was 17:17 the day before
+        cfg = {"max_delay_hours": 3}
+        self.assertTrue(sp.too_late("17 17 * * *", now, cfg, "schedule"))
+        self.assertIsNone(sp.too_late("17 17 * * *", now, cfg, "workflow_dispatch"))
+        self.assertIsNone(sp.too_late("17 17 * * *", now, {}, "schedule"))
+        on_time = dt.datetime(2026, 12, 15, 16, 40, tzinfo=dt.timezone.utc)   # 17:40 Berlin
+        self.assertIsNone(sp.too_late("17 17 * * *", on_time, cfg, "schedule"))
