@@ -109,4 +109,4 @@ jobs:
         run: |
           git add -A
           git diff --cached --quiet || git commit -m "Deadpan Desk: ${MODUS} $(date -u +%F)"
-          git pull --rebase -q && git push
+          git pull --rebase --autostash -q && git push
